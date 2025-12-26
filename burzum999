@@ -1,0 +1,151 @@
+import sys
+import mysql.connector
+from PySide6.QtWidgets import *
+from PySide6.QtCore import Qt
+
+DB_CONFIG = {
+    "host": "localhost",
+    "user": "root",
+    "password": "Lbhtrnjh_4231",
+    "database": "cafeteria_db",
+    "port": 3305,
+}
+
+STYLE = """
+QMainWindow, QWidget, QDialog { background: #FFF; color: #333; }
+QPushButton { 
+    background: #FF5722; 
+    color: white; 
+    border: none; 
+    border-radius: 5px; 
+    padding: 10px; 
+    font-weight: bold; 
+}
+QPushButton:hover { background: #E64A19; }
+QLineEdit { 
+    border: 1px solid #E0E0E0; 
+    border-radius: 5px; 
+    padding: 8px; 
+    background: #FFF; 
+    color: #333; 
+}
+"""
+
+class DB:
+    def __init__(self):
+        try:
+            self.conn = mysql.connector.connect(**DB_CONFIG)
+        except Exception as e:
+            print(f"Ошибка подключения к БД: {e}")
+            self.conn = None
+
+    def query(self, sql, params=()):
+        if not self.conn: return []
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(sql, params)
+            return cur.fetchall()
+        except Exception as e:
+            print(f"Ошибка запроса: {e}")
+            return []
+
+class LoginDialog(QDialog):
+    def __init__(self, db):
+        super().__init__()
+        self.db = db
+        self.setWindowTitle("Авторизация")
+        self.setFixedSize(350, 200)
+        self.setStyleSheet(STYLE)
+        
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("<h2>Вход в систему</h2>"))
+        
+        self.login_input = QLineEdit()
+        self.login_input.setPlaceholderText("Логин")
+        layout.addWidget(self.login_input)
+        
+        self.password_input = QLineEdit()
+        self.password_input.setPlaceholderText("Пароль")
+        self.password_input.setEchoMode(QLineEdit.Password)
+        layout.addWidget(self.password_input)
+        
+        self.login_btn = QPushButton("Войти")
+        self.login_btn.clicked.connect(self.check_login)
+        layout.addWidget(self.login_btn)
+
+    def check_login(self):
+        login = self.login_input.text().strip()
+        password = self.password_input.text()
+        
+        if not login or not password:
+            QMessageBox.warning(self, "Ошибка", "Введите логин и пароль!")
+            return
+        
+        users = self.db.query(
+            "SELECT * FROM users WHERE username = %s AND password = %s",
+            (login, password)
+        )
+        
+        if users:
+            self.accept()
+            self.user = users[0]
+        else:
+            QMessageBox.warning(self, "Ошибка", "Неверный логин или пароль!")
+
+class ContentPage(QWidget):
+    def __init__(self, db, title, table):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"<h2>{title}</h2>"))
+        
+        if db.conn:
+            result = db.query(f"SELECT COUNT(*) as count FROM {table}")
+            count = result[0]['count'] if result else 0
+            layout.addWidget(QLabel(f"Всего записей в БД: {count}"))
+        else:
+            layout.addWidget(QLabel("Нет подключения к БД"))
+        
+        layout.addStretch()
+
+class MainWindow(QMainWindow):
+    def __init__(self, db, user):
+        super().__init__()
+        self.db = db
+        self.user = user
+        
+        self.setWindowTitle(f"Кафетерий - {user['username']}")
+        self.setGeometry(100, 100, 1000, 600)
+        self.setStyleSheet(STYLE)
+        
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        
+        
+        nav = QVBoxLayout()
+        nav.addWidget(QLabel(f"<h1>Главное меню ({user['username']})</h1>"))
+        
+        self.stack = QStackedWidget()
+        pages = [("Каталог", "products"), ("Корзина", "orders")]
+        
+        for i, (title, table) in enumerate(pages):
+            btn = QPushButton(title)
+            btn.clicked.connect(lambda checked, idx=i: self.stack.setCurrentIndex(idx))
+            nav.addWidget(btn)
+            self.stack.addWidget(ContentPage(db, title, table))
+        
+        nav.addWidget(QPushButton("Выход", clicked=self.close))
+        nav.addStretch()
+        
+        layout.addLayout(nav)
+        layout.addWidget(self.stack, 1)
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    db = DB()
+    
+    login = LoginDialog(db)
+    if login.exec() == QDialog.Accepted:
+        window = MainWindow(db, login.user)
+        window.show()
+        sys.exit(app.exec())
